@@ -96,7 +96,7 @@ def test_tmdb_long_synopsis_preserves_movie_metadata_with_poster():
     assert utf16_length(text) <= 1024
     assert 'Sinopsis:' in text and '…' in text
     for field in (SEP_SOFT, 'Reparto: Actor & actriz', 'Dirección: Director',
-                  'Estreno: 2026-01-01', 'País de producción: Thailand',
+                  'Estreno: 2026-01-01', 'País de producción: 🇹🇭 Tailandia',
                   'Calificación: 8.6/10', 'Géneros: Comedia', FIRME):
         assert field in text
     assert text.index('Sinopsis:') < text.index('Reparto:') < text.index(FIRME)
@@ -132,3 +132,30 @@ def test_tmdb_without_poster_uses_text_limit_and_keeps_metadata():
     assert utf16_length(text) <= 4096
     assert '…' in text and 'Temporadas: 2' in text and 'Géneros: Drama' in text
     ElementTree.fromstring('<root>' + caption + '</root>')
+
+
+def test_tmdb_production_country_always_in_spanish():
+    # TMDb puede devolver el nombre del país en inglés aunque se pida es-ES.
+    from visualbot.formatting import render_tmdb_caption
+    base = {
+        'first_air_date': '2026-11-25', 'number_of_seasons': 1, 'number_of_episodes': 12,
+        'genres': [{'name': 'Drama'}], 'vote_average': 6.5, 'vote_count': 2,
+    }
+    _, caption = render_tmdb_caption('De nueve a seis', dict(base,
+        production_countries=[{'iso_3166_1': 'KR', 'name': 'South Korea'}]),
+        False, 'Una falsa acusación amenaza su trabajo.')
+    assert 'País de producción:</b> 🇰🇷 Corea del Sur' in caption
+    assert 'South Korea' not in caption
+
+    _, caption_jp = render_tmdb_caption('25 años de secretos', dict(base,
+        production_countries=[{'iso_3166_1': 'JP', 'name': 'Japan'}]),
+        False, 'Un secreto de hace 25 años.')
+    assert 'País de producción:</b> 🇯🇵 Japón' in caption_jp
+    assert 'Japan' not in caption_jp
+
+    # Sin código ISO, el alias en inglés también debe resolverse a español.
+    _, caption_alias = render_tmdb_caption('Serie', dict(base,
+        production_countries=[{'name': 'Turkey'}]),
+        False, 'Una historia de amor.')
+    assert 'País de producción:</b> 🇹🇷 Turquía' in caption_alias
+    assert 'Turkey' not in caption_alias

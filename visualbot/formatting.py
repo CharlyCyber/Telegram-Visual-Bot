@@ -1,5 +1,5 @@
 """Formato HTML y vocabulario visual."""
-from .result_labels import identity_fields
+from .result_labels import country_text, identity_fields
 from .translator import translate_genre
 import html
 from bs4 import BeautifulSoup
@@ -147,8 +147,8 @@ def render_tmdb_caption(title, details, is_movie, overview, season=None, overvie
     # Presupuesto / recaudación (solo películas) y país de producción
     budget = details.get('budget') or 0
     revenue = details.get('revenue') or 0
-    countries_raw = details.get('production_countries') or []
-    countries = ', '.join(c.get('name') for c in countries_raw if c and c.get('name'))
+    # TMDb puede devolver el nombre del país en inglés: normalizar siempre a español.
+    countries = country_text(details.get('production_countries') or [])
 
     def fmt_money(v):
         try:

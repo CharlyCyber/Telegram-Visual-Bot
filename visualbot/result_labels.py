@@ -48,6 +48,63 @@ COUNTRY_ALIASES = {
 }
 
 
+# Ampliación: TMDb devuelve `production_countries[].name` en inglés aunque se pida
+# es-ES, así que cualquier país habitual debe tener su nombre en español.
+COUNTRIES.update({
+    'HK': 'Hong Kong', 'SG': 'Singapur', 'MY': 'Malasia', 'ID': 'Indonesia',
+    'VN': 'Vietnam', 'KH': 'Camboya', 'MM': 'Myanmar', 'LA': 'Laos', 'MN': 'Mongolia',
+    'KP': 'Corea del Norte', 'MO': 'Macao', 'PK': 'Pakistán', 'BD': 'Bangladés',
+    'LK': 'Sri Lanka', 'NP': 'Nepal', 'IR': 'Irán', 'IQ': 'Irak', 'IL': 'Israel',
+    'PS': 'Palestina', 'JO': 'Jordania', 'LB': 'Líbano', 'SY': 'Siria',
+    'SA': 'Arabia Saudita', 'AE': 'Emiratos Árabes Unidos', 'QA': 'Catar',
+    'KW': 'Kuwait', 'EG': 'Egipto', 'MA': 'Marruecos', 'DZ': 'Argelia',
+    'TN': 'Túnez', 'NG': 'Nigeria', 'GH': 'Ghana', 'KE': 'Kenia',
+    'ZA': 'Sudáfrica', 'ET': 'Etiopía', 'SN': 'Senegal', 'NZ': 'Nueva Zelanda',
+    'IE': 'Irlanda', 'NL': 'Países Bajos', 'BE': 'Bélgica', 'LU': 'Luxemburgo',
+    'CH': 'Suiza', 'AT': 'Austria', 'DK': 'Dinamarca', 'NO': 'Noruega',
+    'FI': 'Finlandia', 'IS': 'Islandia', 'CZ': 'República Checa',
+    'SK': 'Eslovaquia', 'HU': 'Hungría', 'RO': 'Rumania', 'BG': 'Bulgaria',
+    'GR': 'Grecia', 'CY': 'Chipre', 'HR': 'Croacia', 'RS': 'Serbia',
+    'SI': 'Eslovenia', 'BA': 'Bosnia y Herzegovina', 'MK': 'Macedonia del Norte',
+    'AL': 'Albania', 'ME': 'Montenegro', 'EE': 'Estonia', 'LV': 'Letonia',
+    'LT': 'Lituania', 'BY': 'Bielorrusia', 'MD': 'Moldavia', 'GE': 'Georgia',
+    'AM': 'Armenia', 'AZ': 'Azerbaiyán', 'KZ': 'Kazajistán', 'UZ': 'Uzbekistán',
+    'MT': 'Malta', 'UY': 'Uruguay', 'PY': 'Paraguay', 'BO': 'Bolivia',
+    'CR': 'Costa Rica', 'PA': 'Panamá', 'GT': 'Guatemala', 'HN': 'Honduras',
+    'SV': 'El Salvador', 'NI': 'Nicaragua', 'JM': 'Jamaica',
+    'TT': 'Trinidad y Tobago', 'HT': 'Haití', 'BS': 'Bahamas',
+})
+COUNTRY_ALIASES.update({
+    'hong kong': 'HK', 'hong kong sar china': 'HK', 'singapore': 'SG', 'malaysia': 'MY',
+    'indonesia': 'ID', 'vietnam': 'VN', 'viet nam': 'VN', 'cambodia': 'KH',
+    'myanmar': 'MM', 'burma': 'MM', 'laos': 'LA', "lao people's democratic republic": 'LA',
+    'mongolia': 'MN', 'north korea': 'KP', "democratic people's republic of korea": 'KP',
+    'korea': 'KR', 'korea, republic of': 'KR', 'macao': 'MO', 'macau': 'MO',
+    'pakistan': 'PK', 'bangladesh': 'BD', 'sri lanka': 'LK', 'nepal': 'NP',
+    'iran': 'IR', 'islamic republic of iran': 'IR', 'iraq': 'IQ', 'israel': 'IL',
+    'palestine': 'PS', 'palestinian territory': 'PS', 'jordan': 'JO', 'lebanon': 'LB',
+    'syria': 'SY', 'syrian arab republic': 'SY', 'saudi arabia': 'SA',
+    'united arab emirates': 'AE', 'uae': 'AE', 'qatar': 'QA', 'kuwait': 'KW',
+    'egypt': 'EG', 'morocco': 'MA', 'algeria': 'DZ', 'tunisia': 'TN', 'nigeria': 'NG',
+    'ghana': 'GH', 'kenya': 'KE', 'south africa': 'ZA', 'ethiopia': 'ET', 'senegal': 'SN',
+    'new zealand': 'NZ', 'ireland': 'IE', 'netherlands': 'NL', 'the netherlands': 'NL',
+    'holland': 'NL', 'belgium': 'BE', 'luxembourg': 'LU', 'switzerland': 'CH',
+    'austria': 'AT', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'iceland': 'IS',
+    'czech republic': 'CZ', 'czechia': 'CZ', 'slovakia': 'SK', 'hungary': 'HU',
+    'romania': 'RO', 'bulgaria': 'BG', 'greece': 'GR', 'cyprus': 'CY', 'croatia': 'HR',
+    'serbia': 'RS', 'slovenia': 'SI', 'bosnia and herzegovina': 'BA',
+    'north macedonia': 'MK', 'macedonia': 'MK', 'albania': 'AL', 'montenegro': 'ME',
+    'estonia': 'EE', 'latvia': 'LV', 'lithuania': 'LT', 'belarus': 'BY',
+    'moldova': 'MD', 'georgia': 'GE', 'armenia': 'AM', 'azerbaijan': 'AZ',
+    'kazakhstan': 'KZ', 'uzbekistan': 'UZ', 'malta': 'MT', 'uruguay': 'UY',
+    'paraguay': 'PY', 'bolivia': 'BO', 'costa rica': 'CR', 'panama': 'PA',
+    'guatemala': 'GT', 'honduras': 'HN', 'el salvador': 'SV', 'nicaragua': 'NI',
+    'jamaica': 'JM', 'trinidad and tobago': 'TT', 'haiti': 'HT', 'bahamas': 'BS',
+    'taiwan, province of china': 'TW', "people's republic of china": 'CN',
+    'england': 'GB', 'scotland': 'GB', 'wales': 'GB',
+})
+
+
 def one_line(value, limit=180):
     return ' '.join(str(value or '').split())[:limit]
 
@@ -63,7 +120,14 @@ def country_text(value):
     result = []
     for country in value:
         if isinstance(country, dict):
-            country = country.get('iso_3166_1') or country.get('identifier') or country.get('name')
+            code = country.get('iso_3166_1') or country.get('identifier')
+            name = country.get('name')
+            # Si el código ISO no está en la tabla, usar el nombre (que puede
+            # resolverse por alias) en lugar de mostrar un código pelado.
+            if isinstance(code, str) and code.upper() in COUNTRIES:
+                country = code
+            else:
+                country = name or code
         if not isinstance(country, str):
             continue
         country = one_line(country, 60)
