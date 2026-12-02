@@ -7,7 +7,7 @@ from visualbot.config import BOT_TOKEN, TMDB_API_KEY, CHAT_ID, SELECCIONANDO, SE
 from visualbot.logging_setup import configure_logging
 from visualbot.network import initialize_http, shutdown_http
 from visualbot.errors import handle_error
-from visualbot.handlers import start, cancel, handle_message, select_option, select_season
+from visualbot.handlers import start, cancel, handle_message, select_option, select_season, diagnostico
 from visualbot.health import _start_health_server, _start_self_ping
 # Compatibilidad con los imports públicos anteriores.
 from visualbot.spam import is_spam_message
@@ -48,6 +48,7 @@ def main() -> None:
             CommandHandler('cancel', cancel)
         ])
 
+    app.add_handler(CommandHandler('diagnostico', diagnostico))
     app.add_handler(conv_handler)
 
     server, health_thread = _start_health_server(app)

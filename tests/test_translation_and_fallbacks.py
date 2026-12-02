@@ -81,7 +81,7 @@ async def test_ensure_spanish_uses_google_caches_and_falls_back_to_mymemory(api)
     google_down = False
 
     def respond(request):
-        if request.url.host == "translate.googleapis.com":
+        if request.url.host in GOOGLE_HOSTS:
             if google_down:
                 return httpx.Response(503)
             return _google_response("Un hacker descubre la verdad.")
@@ -104,22 +104,72 @@ async def test_ensure_spanish_uses_google_caches_and_falls_back_to_mymemory(api)
 
 
 async def test_failed_translation_is_not_cached_and_recovers(api):
-    attempt = 0
+    failing = True
 
     def respond(_):
-        nonlocal attempt
-        attempt += 1
-        if attempt <= 2:
+        if failing:
             return httpx.Response(503)
         return _google_response("Traducción recuperada.")
 
-    api(respond)
+    requests = api(respond)
     src = "A movie about a secret mission."
     assert await translator.ensure_spanish(src, source_lang="en") == src
+    assert await translator.ensure_spanish(src, source_lang="en", strict=True) == ""
+    # Se probaron todos los servicios gratuitos antes de rendirse.
+    hosts = {r.url.host for r in requests}
+    assert GOOGLE_HOSTS <= hosts and "api.mymemory.translated.net" in hosts
+    failing = False
+    # Nada quedó cacheado: en cuanto un servicio responde se recupera.
     assert await translator.ensure_spanish(src, source_lang="en") == "Traducción recuperada."
-    # Primera llamada: 2 intentos por backend (Google + MyMemory) = 4 fallos.
-    # Segunda llamada: Google responde al primer intento. Nada queda cacheado.
-    assert attempt == 5
+
+
+async def test_blocked_backends_are_paused_and_next_ones_used(api):
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            return httpx.Response(429)
+        if request.url.host == "translate.google.com":
+            return httpx.Response(200, text="<html>Our systems have detected unusual traffic</html>")
+        if request.url.host == "clients5.google.com":
+            return httpx.Response(200, json=[["Una película sobre una misión secreta.", "en"]])
+        raise AssertionError(f"Host inesperado: {request.url.host}")
+
+    requests = api(respond)
+    assert await translator.ensure_spanish("A movie about a secret mission.", source_lang="en") == \
+        "Una película sobre una misión secreta."
+    first_round = len(requests)
+    assert await translator.ensure_spanish("Another plot about a family in war.", source_lang="en") == \
+        "Una película sobre una misión secreta."
+    # Los servicios bloqueados se omiten durante la pausa: solo una petición nueva.
+    assert len(requests) - first_round == 1
+    assert requests[-1].url.host == "clients5.google.com"
+    assert all(r.headers["user-agent"].startswith("Mozilla/") for r in requests)
+
+
+async def test_optional_deepl_key_is_used_first(api, monkeypatch):
+    monkeypatch.setenv("DEEPL_API_KEY", "abc:fx")
+
+    def respond(request):
+        assert request.url.host == "api-free.deepl.com"
+        assert request.headers["authorization"] == "DeepL-Auth-Key abc:fx"
+        return httpx.Response(200, json={"translations": [{"text": "Un hombre guarda un secreto."}]})
+
+    api(respond)
+    assert await translator.ensure_spanish("一名男子隱瞞一個秘密。", source_lang="zh") == "Un hombre guarda un secreto."
+
+
+async def test_translation_diagnostics_reports_each_backend(api):
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            return _google_response("Una falsa acusación amenaza el trabajo.")
+        return httpx.Response(429)
+
+    api(respond)
+    report = await translator.translation_diagnostics()
+    google = [r for r in report if r["backend"] == "google"]
+    assert google and all(r["ok"] for r in google)
+    mymemory = [r for r in report if r["backend"] == "mymemory"]
+    assert mymemory and not any(r["ok"] for r in mymemory)
+    assert mymemory[0]["detail"] == "HTTP 429"
 
 
 async def test_long_text_translation_chunks_cleanly(api):
@@ -561,9 +611,12 @@ EN_OVERVIEW = (
 )
 
 
+GOOGLE_HOSTS = {"translate.googleapis.com", "translate.google.com", "clients5.google.com"}
+
+
 @pytest.fixture
-def no_retry_delay(monkeypatch):
-    monkeypatch.setattr(translator.asyncio, "sleep", AsyncMock())
+def no_retry_delay():
+    """Compatibilidad: los reintentos ya no esperan entre servicios."""
 
 
 def test_mymemory_source_guess_follows_script_not_label():
@@ -578,7 +631,7 @@ async def test_chinese_overview_retries_with_autodetect(api, no_retry_delay):
     def respond(request):
         assert request.url.host == "translate.googleapis.com"
         if request.url.params["sl"] != "auto":
-            return httpx.Response(400)  # código de idioma rechazado
+            return httpx.Response(400)  # código de idioma rechazado (no es bloqueo)
         return _google_response(
             "Un hombre lleva años enamorado en secreto de una mujer y oculta la relación entre ambos."
         )
@@ -591,7 +644,7 @@ async def test_chinese_overview_retries_with_autodetect(api, no_retry_delay):
 
 async def test_backend_echoing_original_is_rejected_and_falls_back(api, no_retry_delay):
     def respond(request):
-        if request.url.host == "translate.googleapis.com":
+        if request.url.host in GOOGLE_HOSTS:
             return _google_response(EN_OVERVIEW)  # devuelve el original sin traducir
         assert request.url.params["langpair"] == "en|es"
         return httpx.Response(200, json={
@@ -623,11 +676,11 @@ async def test_tmdb_tries_next_translation_when_first_cannot_be_translated(api, 
     def respond(request):
         if request.url.host == "translate.googleapis.com":
             q = request.url.params["q"]
-            if "の" in q:  # el servicio no logra traducir el japonés
-                return httpx.Response(503)
+            if "の" in q:  # el servicio devuelve el japonés sin traducir
+                return _google_response(q)
             return _google_response("Un hombre oculta un secreto de hace 25 años.")
-        if request.url.host == "api.mymemory.translated.net":
-            return httpx.Response(503)
+        if request.url.host in GOOGLE_HOSTS | {"api.mymemory.translated.net", "lingva.ml", "lingva.lunar.icu"}:
+            return httpx.Response(400)
         return httpx.Response(200, json={
             "overview": "",
             "original_language": "ja",
@@ -674,3 +727,57 @@ async def test_tmdb_misfiled_english_overview_and_country_end_to_end(api, no_ret
     assert "A false accusation" not in caption
     assert "País de producción:</b> 🇰🇷 Corea del Sur" in caption
     assert "South Korea" not in caption
+
+
+async def test_card_never_shows_foreign_synopsis_when_all_translators_fail(api, monkeypatch):
+    monkeypatch.setattr(providers, "OMDB_API_KEY", None, raising=False)
+
+    def respond(request):
+        if request.url.host == "api.themoviedb.org":
+            return httpx.Response(200, json={
+                "overview": EN_OVERVIEW,
+                "tagline": "Work is war",
+                "original_language": "ko",
+                "origin_country": ["KR"],
+                "production_countries": [{"iso_3166_1": "KR", "name": "South Korea"}],
+            })
+        return httpx.Response(429)  # traductores, TVmaze, Wikipedia: todo bloqueado
+
+    api(respond)
+    update, context = _conversation()
+    await providers.publish_tmdb_item(
+        update, context, {"id": 15, "name": "De nueve a seis", "seasons": []}, False
+    )
+    caption = update.message.reply_text.call_args.kwargs["text"]
+    assert "A false accusation" not in caption
+    assert "Work is war" not in caption
+    assert "Sin descripción disponible." in caption
+    assert "País de producción:</b> 🇰🇷 Corea del Sur" in caption
+
+
+async def test_diagnostico_command_reports_services(api, monkeypatch):
+    from visualbot import handlers
+    monkeypatch.setattr(handlers, "ADMIN_CHAT_ID", None)
+
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            return _google_response("Una falsa acusación amenaza el trabajo.")
+        return httpx.Response(429)
+
+    api(respond)
+    update, context = _conversation()
+    update.message.chat_id = 1
+    await handlers.diagnostico(update, context)
+    report = update.message.reply_text.call_args_list[-1].args[0]
+    assert translator.TRANSLATOR_VERSION in report
+    assert "✅ google [en]" in report and "❌ mymemory [zh]" in report
+    assert "Funcionan: google" in report
+
+
+async def test_diagnostico_is_restricted_to_admin(monkeypatch):
+    from visualbot import handlers
+    monkeypatch.setattr(handlers, "ADMIN_CHAT_ID", 999)
+    update, context = _conversation()
+    update.message.chat_id = 1
+    await handlers.diagnostico(update, context)
+    update.message.reply_text.assert_not_called()

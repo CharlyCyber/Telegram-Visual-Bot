@@ -185,6 +185,15 @@ Desarrollado por **Charli Rodríguez — Charli AI**.
 supervisorctl -c supervisord.conf restart telegram_bot
 ```
 
+### La sinopsis sale en inglés u otro idioma
+Envía `/diagnostico` al bot (solo el `ADMIN_CHAT_ID` si está configurado). Prueba en vivo,
+desde el servidor, cada servicio de traducción y muestra la versión desplegada.
+Los servicios gratuitos (Google, MyMemory, Lingva) a veces bloquean IPs de Render o
+Hugging Face. Si todos aparecen con ❌, añade `DEEPL_API_KEY` (plan gratuito de DeepL,
+500.000 caracteres/mes) o `GOOGLE_TRANSLATE_API_KEY`; ver `.env.example`.
+Si ninguna traducción funciona, la ficha muestra «Sin descripción disponible.» en lugar
+de texto en otro idioma.
+
 ### Múltiples instancias conflictivas
 
 Si aparece `Conflict: terminated by other getUpdates request`, detén las copias

@@ -5,7 +5,10 @@ import httpx
 from telegram import Update
 from telegram.ext import ContextTypes, ConversationHandler
 
-from .config import CHAT_ID, SELECCIONANDO, SELECCIONANDO_TEMPORADA
+import os
+
+from .config import ADMIN_CHAT_ID, CHAT_ID, SELECCIONANDO, SELECCIONANDO_TEMPORADA
+from .translator import TRANSLATOR_VERSION, translation_diagnostics
 from .spam import is_spam_message
 from .result_labels import send_options, one_line
 from .formatting import utf16_length
@@ -267,3 +270,26 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         'Operación cancelada. Puedes empezar de nuevo cuando quieras.')
     context.user_data.clear()
     return ConversationHandler.END
+
+
+async def diagnostico(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comprueba en vivo, desde el servidor, qué servicios de traducción responden."""
+    message = update.message
+    if ADMIN_CHAT_ID is not None and ADMIN_CHAT_ID not in (message.chat_id, message.from_user.id):
+        return
+    await message.reply_text("🔎 Probando servicios de traducción desde el servidor…")
+    report = await translation_diagnostics()
+    commit = (os.getenv("RENDER_GIT_COMMIT") or os.getenv("SOURCE_COMMIT") or "")[:7]
+    lines = [f"🧪 Diagnóstico de traducción (versión {TRANSLATOR_VERSION}{', commit ' + commit if commit else ''})"]
+    for row in report:
+        icon = "✅" if row["ok"] else "❌"
+        lines.append(f"{icon} {row['backend']} [{row['lang']}] {row['ms']} ms — {one_line(row['detail'], 60)}")
+    working = sorted({row["backend"] for row in report if row["ok"]})
+    if working:
+        lines.append(f"\nFuncionan: {', '.join(working)}")
+    else:
+        lines.append(
+            "\n⚠️ Ningún servicio gratuito responde desde este servidor. Configura "
+            "DEEPL_API_KEY (gratis: 500.000 caracteres/mes) para garantizar sinopsis en español."
+        )
+    await message.reply_text("\n".join(lines))
