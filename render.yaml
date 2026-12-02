@@ -26,3 +26,8 @@ services:
         sync: false
       - key: PUBLIC_URL
         sync: false
+      # Opcionales: garantizan traducciones al español desde el servidor.
+      - key: DEEPL_API_KEY
+        sync: false
+      - key: MYMEMORY_EMAIL
+        sync: false

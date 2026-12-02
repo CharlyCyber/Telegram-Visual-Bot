@@ -122,10 +122,9 @@ async def _spanish_from_candidates(candidates, *, limit: int = 3) -> str:
     """Traduce la primera candidata que acabe en español.
 
     Si la traducción de una candidata falla (p. ej. un idioma que el servicio
-    no reconoce), se prueba la siguiente en lugar de mostrar texto extranjero.
-    Si ninguna lo logra, se devuelve el mejor intento de la primera.
+    no reconoce), se prueba la siguiente. Nunca devuelve texto en otro idioma:
+    si ninguna lo logra devuelve ``""`` para que se consulten otras fuentes.
     """
-    first = ""
     seen = set()
     for value, lang in candidates:
         if value in seen:
@@ -133,11 +132,10 @@ async def _spanish_from_candidates(candidates, *, limit: int = 3) -> str:
         seen.add(value)
         if len(seen) > limit:
             break
-        result = await ensure_spanish(value, source_lang=lang)
-        if result and not needs_translation(result, source_lang="es"):
+        result = await ensure_spanish(value, source_lang=lang, strict=True)
+        if result:
             return result
-        first = first or result
-    return first
+    return ""
 
 
 def _pick_tmdb_spanish_name(translations_obj) -> str:
@@ -603,10 +601,13 @@ async def _resolve_work_overview(
     )
     overview = _clean_text(details.get("overview"))
     if overview:
-        return await _spanish_from_candidates([(overview, "es"), *candidates])
-
-    if candidates:
-        return await _spanish_from_candidates(candidates)
+        result = await _spanish_from_candidates([(overview, "es"), *candidates])
+        if result:
+            return result
+    elif candidates:
+        result = await _spanish_from_candidates(candidates)
+        if result:
+            return result
 
     if "translations" not in details:
         try:
@@ -620,11 +621,13 @@ async def _resolve_work_overview(
             if isinstance(fallback_details, dict):
                 if not _clean_text(details.get("tagline")) and _clean_text(fallback_details.get("tagline")):
                     details["tagline"] = await ensure_spanish(
-                        fallback_details["tagline"], source_lang="en"
+                        fallback_details["tagline"], source_lang="en", strict=True
                     )
                 en_overview = _clean_text(fallback_details.get("overview"))
                 if en_overview:
-                    return await ensure_spanish(en_overview, source_lang="en")
+                    result = await ensure_spanish(en_overview, source_lang="en", strict=True)
+                    if result:
+                        return result
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
             logger.warning("No se pudo obtener fallback en inglés de TMDb: %s", e)
 
@@ -642,7 +645,9 @@ async def _resolve_work_overview(
         is_movie=is_movie,
     )
     if omdb_plot:
-        return await ensure_spanish(omdb_plot, source_lang="en")
+        result = await ensure_spanish(omdb_plot, source_lang="en", strict=True)
+        if result:
+            return result
 
     if not is_movie:
         tvmaze_plot = await _fetch_tvmaze_overview(
@@ -654,7 +659,9 @@ async def _resolve_work_overview(
             year=release_year,
         )
         if tvmaze_plot:
-            return await ensure_spanish(tvmaze_plot, source_lang="en")
+            result = await ensure_spanish(tvmaze_plot, source_lang="en", strict=True)
+            if result:
+                return result
 
     wiki_res = await _fetch_wikipedia_overview(
         client,
@@ -665,7 +672,9 @@ async def _resolve_work_overview(
         is_movie=is_movie,
     )
     if wiki_res:
-        return await ensure_spanish(wiki_res[0], source_lang=wiki_res[1])
+        result = await ensure_spanish(wiki_res[0], source_lang=wiki_res[1], strict=True)
+        if result:
+            return result
 
     return ""
 
@@ -741,13 +750,16 @@ async def publish_tmdb_item(update: Update,
                 field='overview',
                 original_language=details.get('original_language'),
             )
-            overview = _clean_text(selected.get('overview'))
-            if overview:
-                overview = await _spanish_from_candidates([(overview, 'es'), *season_candidates])
-            elif not season_fetch_failed:
-                if season_candidates:
-                    overview = await _spanish_from_candidates(season_candidates)
-                elif 'translations' not in selected:
+            raw_overview = _clean_text(selected.get('overview'))
+            overview = ''
+            if raw_overview:
+                overview = await _spanish_from_candidates([(raw_overview, 'es'), *season_candidates])
+            elif not season_fetch_failed and season_candidates:
+                overview = await _spanish_from_candidates(season_candidates)
+            # Si no hubo sinopsis en español, seguir con otras fuentes (antes
+            # solo se hacía cuando TMDb no traía ninguna sinopsis).
+            if not overview and (raw_overview or not season_fetch_failed):
+                if not raw_overview and not season_candidates and 'translations' not in selected:
                     try:
                         s_en_resp = await client.get(
                             f"{details_url}/season/{selected['season_number']}",
@@ -758,7 +770,7 @@ async def publish_tmdb_item(update: Update,
                         if isinstance(s_en, dict):
                             en_ov = _clean_text(s_en.get('overview'))
                             if en_ov:
-                                overview = await ensure_spanish(en_ov, source_lang='en')
+                                overview = await ensure_spanish(en_ov, source_lang='en', strict=True)
                     except (httpx.HTTPError, ValueError, TypeError) as e:
                         logger.warning("No se pudo obtener temporada en inglés de TMDb: %s", e)
 
@@ -774,7 +786,7 @@ async def publish_tmdb_item(update: Update,
                         season_number=selected['season_number'],
                     )
                     if tvmaze_season:
-                        overview = await ensure_spanish(tvmaze_season, source_lang='en')
+                        overview = await ensure_spanish(tvmaze_season, source_lang='en', strict=True)
 
                 if not overview:
                     wiki_season = await _fetch_wikipedia_overview(
@@ -786,7 +798,7 @@ async def publish_tmdb_item(update: Update,
                         season_number=selected['season_number'],
                     )
                     if wiki_season:
-                        overview = await ensure_spanish(wiki_season[0], source_lang=wiki_season[1])
+                        overview = await ensure_spanish(wiki_season[0], source_lang=wiki_season[1], strict=True)
 
                 if not overview:
                     work_overview = await _resolve_work_overview(
@@ -805,7 +817,10 @@ async def publish_tmdb_item(update: Update,
                             or (details.get('number_of_seasons') is None and len(seasons) == 1)
                         )
                         if not is_single:
-                            overview_note = "Descripción general de la serie (esta temporada no tiene sinopsis propia):"
+                            overview_note = (
+                                "Descripción general de la serie:" if raw_overview else
+                                "Descripción general de la serie (esta temporada no tiene sinopsis propia):"
+                            )
 
             if selected.get('name'):
                 season_name = selected['name']
@@ -817,7 +832,8 @@ async def publish_tmdb_item(update: Update,
                     season_name = es_season_name
                 season_name = normalize_season_name(season_name)
                 if needs_translation(season_name, source_lang=None):
-                    season_name = await ensure_spanish(season_name)
+                    season_name = (await ensure_spanish(season_name, strict=True)
+                                   or f"Temporada {selected['season_number']}")
                 selected['name'] = season_name
         else:
             overview = await _resolve_work_overview(
@@ -832,7 +848,7 @@ async def publish_tmdb_item(update: Update,
 
             tagline = _clean_text(details.get('tagline'))
             if tagline:
-                details['tagline'] = await ensure_spanish(tagline, source_lang='es')
+                details['tagline'] = await ensure_spanish(tagline, source_lang='es', strict=True)
             else:
                 picked_tag = _pick_tmdb_translation(
                     details.get('translations'),
@@ -840,7 +856,7 @@ async def publish_tmdb_item(update: Update,
                     original_language=details.get('original_language'),
                 )
                 if picked_tag:
-                    details['tagline'] = await ensure_spanish(picked_tag[0], source_lang=picked_tag[1])
+                    details['tagline'] = await ensure_spanish(picked_tag[0], source_lang=picked_tag[1], strict=True)
 
     poster_url, caption = render_tmdb_caption(
         title,
