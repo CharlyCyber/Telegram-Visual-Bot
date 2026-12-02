@@ -73,12 +73,12 @@ def _norm_title(value: str) -> str:
     return " ".join(re.findall(r"\w+", text))
 
 
-def _pick_tmdb_translation(translations_obj, *, field: str = "overview", original_language: str | None = None):
+def _tmdb_translation_candidates(translations_obj, *, field: str = "overview", original_language: str | None = None):
+    """Traducciones de TMDb ordenadas por preferencia: español, inglés, original, resto."""
     entries = (translations_obj or {}).get("translations") if isinstance(translations_obj, dict) else None
     if not isinstance(entries, list):
-        return None
-    best = None
-    best_rank = None
+        return []
+    ranked = []
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue
@@ -106,11 +106,38 @@ def _pick_tmdb_translation(translations_obj, *, field: str = "overview", origina
             prio = 6
         else:
             prio = 7
-        rank = (prio, idx)
-        if best_rank is None or rank < best_rank:
-            best_rank = rank
-            best = (value, lang or None)
-    return best
+        ranked.append(((prio, idx), (value, lang or None)))
+    ranked.sort(key=lambda item: item[0])
+    return [candidate for _, candidate in ranked]
+
+
+def _pick_tmdb_translation(translations_obj, *, field: str = "overview", original_language: str | None = None):
+    candidates = _tmdb_translation_candidates(
+        translations_obj, field=field, original_language=original_language
+    )
+    return candidates[0] if candidates else None
+
+
+async def _spanish_from_candidates(candidates, *, limit: int = 3) -> str:
+    """Traduce la primera candidata que acabe en español.
+
+    Si la traducción de una candidata falla (p. ej. un idioma que el servicio
+    no reconoce), se prueba la siguiente en lugar de mostrar texto extranjero.
+    Si ninguna lo logra, se devuelve el mejor intento de la primera.
+    """
+    first = ""
+    seen = set()
+    for value, lang in candidates:
+        if value in seen:
+            continue
+        seen.add(value)
+        if len(seen) > limit:
+            break
+        result = await ensure_spanish(value, source_lang=lang)
+        if result and not needs_translation(result, source_lang="es"):
+            return result
+        first = first or result
+    return first
 
 
 def _pick_tmdb_spanish_name(translations_obj) -> str:
@@ -570,16 +597,16 @@ async def _resolve_work_overview(
     release_year: str,
     is_movie: bool,
 ) -> str:
-    overview = _clean_text(details.get("overview"))
-    if overview:
-        return await ensure_spanish(overview, source_lang="es")
-
     orig_lang = details.get("original_language")
-    picked = _pick_tmdb_translation(
+    candidates = _tmdb_translation_candidates(
         details.get("translations"), field="overview", original_language=orig_lang
     )
-    if picked:
-        return await ensure_spanish(picked[0], source_lang=picked[1])
+    overview = _clean_text(details.get("overview"))
+    if overview:
+        return await _spanish_from_candidates([(overview, "es"), *candidates])
+
+    if candidates:
+        return await _spanish_from_candidates(candidates)
 
     if "translations" not in details:
         try:
@@ -709,17 +736,17 @@ async def publish_tmdb_item(update: Update,
                     logger.warning("No se pudieron obtener los detalles de la temporada: %s", e)
 
         if selected:
+            season_candidates = _tmdb_translation_candidates(
+                selected.get('translations'),
+                field='overview',
+                original_language=details.get('original_language'),
+            )
             overview = _clean_text(selected.get('overview'))
             if overview:
-                overview = await ensure_spanish(overview, source_lang='es')
+                overview = await _spanish_from_candidates([(overview, 'es'), *season_candidates])
             elif not season_fetch_failed:
-                picked_season = _pick_tmdb_translation(
-                    selected.get('translations'),
-                    field='overview',
-                    original_language=details.get('original_language'),
-                )
-                if picked_season:
-                    overview = await ensure_spanish(picked_season[0], source_lang=picked_season[1])
+                if season_candidates:
+                    overview = await _spanish_from_candidates(season_candidates)
                 elif 'translations' not in selected:
                     try:
                         s_en_resp = await client.get(

@@ -1,4 +1,5 @@
 """Detección básica de idioma y traducción automática al español."""
+import asyncio
 import logging
 import re
 import httpx
@@ -296,11 +297,31 @@ def _split_chunks(text: str, max_len: int = 900) -> list[str]:
     return chunks or [text[:max_len]]
 
 
+# Escrituras no latinas -> código de idioma, para que el respaldo de MyMemory
+# reciba el par correcto (p. ej. chino|es) en vez de asumir inglés.
+_SCRIPT_SOURCE_LANGS = (
+    (re.compile(r"[\u3040-\u30FF]"), "ja"),  # kana: japonés (antes que hanzi: mezcla ambos)
+    (re.compile(r"[\u4E00-\u9FFF]"), "zh"),  # hanzi: chino
+    (re.compile(r"[\uAC00-\uD7AF]"), "ko"),  # hangul: coreano
+    (re.compile(r"[\u0400-\u04FF]"), "ru"),  # cirílico
+    (re.compile(r"[\u0600-\u06FF]"), "ar"),  # árabe
+    (re.compile(r"[\u0590-\u05FF]"), "he"),  # hebreo
+    (re.compile(r"[\u0E00-\u0E7F]"), "th"),  # tailandés
+    (re.compile(r"[\u0900-\u097F]"), "hi"),  # devanagari
+    (re.compile(r"[\u0370-\u03FF]"), "el"),  # griego
+)
+
+
 def _guess_mymemory_source(text: str, source_lang: str | None) -> str:
+    # La escritura manda sobre la etiqueta: un texto en hanzi etiquetado como
+    # "en" no se puede traducir con el par en|es.
+    for pattern, code in _SCRIPT_SOURCE_LANGS:
+        if pattern.search(text):
+            return "zh-CN" if code == "zh" else code
     if source_lang and source_lang != "auto":
         code = source_lang.split("-")[0].lower()
         if code and code != "es":
-            return code
+            return _BACKEND_SOURCE_CODES.get(code, code)
     scores = _lang_scores(text)
     if scores["pt"] > scores["en"] and scores["pt"] > 0:
         return "pt"
@@ -351,17 +372,52 @@ async def _mymemory_translate(client, text: str, src: str) -> str | None:
     return " ".join(parts).strip() or None
 
 
+# Códigos que los servicios gratuitos no siempre aceptan sin región.
+_BACKEND_SOURCE_CODES = {"zh": "zh-CN", "iw": "he", "jw": "jv"}
+
+
+def _backend_source(src: str) -> str:
+    code = (src or "auto").strip() or "auto"
+    return _BACKEND_SOURCE_CODES.get(code.lower(), code)
+
+
+def _source_attempts(src: str) -> list[str]:
+    """Idioma declarado primero y luego autodetección.
+
+    TMDb a veces etiqueta mal el idioma de una traducción o usa un código que
+    el servicio rechaza (p. ej. ``zh``); la autodetección cubre ambos casos.
+    Si ya era ``auto`` se repite: un 429 transitorio no debe dejar la sinopsis
+    en otro idioma.
+    """
+    first = _backend_source(src)
+    return [first, "auto"]
+
+
 @TTLCache(ttl_seconds=3600, maxsize=512, cache_if=bool)
 async def _translate_remote(text: str, src: str) -> str | None:
+    original = " ".join(text.split()).casefold()
+    fallback = None
     async with shared_client() as client:
         for backend in (_google_translate, _mymemory_translate):
-            try:
-                translated = await backend(client, text, src)
+            for attempt, attempt_src in enumerate(_source_attempts(src)):
+                try:
+                    translated = await backend(client, text, attempt_src)
+                except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
+                    logger.warning("Fallo en backend de traducción (%s): %s", backend.__name__, exc)
+                    translated = None
                 if translated:
-                    return translated
-            except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
-                logger.warning("Fallo en backend de traducción (%s): %s", backend.__name__, exc)
-    return None
+                    # Aceptar directamente solo resultados que ya parezcan
+                    # español: algunos backends devuelven el texto original
+                    # cuando no reconocen el idioma de origen.
+                    if not needs_translation(translated, source_lang="es"):
+                        return translated
+                    if fallback is None and " ".join(translated.split()).casefold() != original:
+                        fallback = translated
+                if attempt == 0:
+                    await asyncio.sleep(0.5)
+    # Una traducción real (distinta del original) aunque la heurística dude,
+    # p. ej. por nombres propios en hangul o kanji, es mejor que el original.
+    return fallback
 
 
 async def ensure_spanish(text: str, *, source_lang: str | None = None) -> str:
@@ -378,6 +434,8 @@ async def ensure_spanish(text: str, *, source_lang: str | None = None) -> str:
         # Estaba etiquetado como español pero su contenido no lo es: autodetectar idioma real.
         src = "auto"
     translated = await _translate_remote(cleaned, src)
+    if not translated:
+        logger.warning("No se pudo traducir al español; se mostrará el texto original: %r", cleaned[:80])
     return translated or cleaned
 
 

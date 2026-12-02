@@ -117,7 +117,9 @@ async def test_failed_translation_is_not_cached_and_recovers(api):
     src = "A movie about a secret mission."
     assert await translator.ensure_spanish(src, source_lang="en") == src
     assert await translator.ensure_spanish(src, source_lang="en") == "Traducción recuperada."
-    assert attempt == 3
+    # Primera llamada: 2 intentos por backend (Google + MyMemory) = 4 fallos.
+    # Segunda llamada: Google responde al primer intento. Nada queda cacheado.
+    assert attempt == 5
 
 
 async def test_long_text_translation_chunks_cleanly(api):
@@ -545,3 +547,130 @@ def test_mediaset_reads_tvseason_and_matching_og_description():
     </body></html>'''
     item_og = mediaset.season_metadata(html_og, url, "La isla de las tentaciones")
     assert item_og["description"] == "Cinco parejas ponen a prueba su relación."
+
+
+# --- Regresiones: la sinopsis debe quedar SIEMPRE en español -----------------
+
+ZH_OVERVIEW = (
+    "一名男子多年來暗戀一名女子，卻始終隱瞞兩人不為人知的關聯，他們在這段秘密曝光後，"
+    "被迫面對一樁已塵封 25 年的殘酷童年往事，追尋隱藏其後的真相。"
+)
+EN_OVERVIEW = (
+    "A false accusation threatens a deputy manager's job as she navigates corporate "
+    "rivalries alongside a kindly intern and a director who sees her potential."
+)
+
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    monkeypatch.setattr(translator.asyncio, "sleep", AsyncMock())
+
+
+def test_mymemory_source_guess_follows_script_not_label():
+    assert translator._guess_mymemory_source(ZH_OVERVIEW, "auto") == "zh-CN"
+    assert translator._guess_mymemory_source(ZH_OVERVIEW, "en") == "zh-CN"
+    assert translator._guess_mymemory_source("告白ー25年目の秘密ー", None) == "ja"
+    assert translator._guess_mymemory_source("나인 투 식스", None) == "ko"
+    assert translator._guess_mymemory_source(EN_OVERVIEW, "en") == "en"
+
+
+async def test_chinese_overview_retries_with_autodetect(api, no_retry_delay):
+    def respond(request):
+        assert request.url.host == "translate.googleapis.com"
+        if request.url.params["sl"] != "auto":
+            return httpx.Response(400)  # código de idioma rechazado
+        return _google_response(
+            "Un hombre lleva años enamorado en secreto de una mujer y oculta la relación entre ambos."
+        )
+
+    requests = api(respond)
+    result = await translator.ensure_spanish(ZH_OVERVIEW, source_lang="zh")
+    assert result.startswith("Un hombre lleva años enamorado")
+    assert [r.url.params["sl"] for r in requests] == ["zh-CN", "auto"]
+
+
+async def test_backend_echoing_original_is_rejected_and_falls_back(api, no_retry_delay):
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            return _google_response(EN_OVERVIEW)  # devuelve el original sin traducir
+        assert request.url.params["langpair"] == "en|es"
+        return httpx.Response(200, json={
+            "responseStatus": 200,
+            "responseData": {"translatedText": "Una falsa acusación amenaza el trabajo de una subgerente."},
+        })
+
+    api(respond)
+    result = await translator.ensure_spanish(EN_OVERVIEW, source_lang="es")
+    assert result == "Una falsa acusación amenaza el trabajo de una subgerente."
+
+
+async def test_english_overview_recovers_after_transient_rate_limit(api, no_retry_delay):
+    calls = 0
+
+    def respond(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429)
+        return _google_response("Una falsa acusación amenaza el trabajo de una subgerente.")
+
+    api(respond)
+    result = await translator.ensure_spanish(EN_OVERVIEW, source_lang="es")
+    assert result == "Una falsa acusación amenaza el trabajo de una subgerente."
+
+
+async def test_tmdb_tries_next_translation_when_first_cannot_be_translated(api, no_retry_delay):
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            q = request.url.params["q"]
+            if "の" in q:  # el servicio no logra traducir el japonés
+                return httpx.Response(503)
+            return _google_response("Un hombre oculta un secreto de hace 25 años.")
+        if request.url.host == "api.mymemory.translated.net":
+            return httpx.Response(503)
+        return httpx.Response(200, json={
+            "overview": "",
+            "original_language": "ja",
+            "origin_country": ["JP"],
+            "production_countries": [{"iso_3166_1": "JP", "name": "Japan"}],
+            "translations": {"translations": [
+                {"iso_639_1": "ja", "iso_3166_1": "JP", "data": {"overview": "ある男の25年目の秘密の物語。"}},
+                {"iso_639_1": "zh", "iso_3166_1": "TW", "data": {"overview": ZH_OVERVIEW}},
+            ]},
+        })
+
+    api(respond)
+    update, context = _conversation()
+    await providers.publish_tmdb_item(
+        update, context, {"id": 13, "name": "25 años de secretos", "seasons": []}, False
+    )
+    caption = update.message.reply_text.call_args.kwargs["text"]
+    assert "Un hombre oculta un secreto" in caption
+    assert "暗戀" not in caption and "の" not in caption.split("Sinopsis")[-1]
+    assert "País de producción:</b> 🇯🇵 Japón" in caption
+    assert "Japan" not in caption
+
+
+async def test_tmdb_misfiled_english_overview_and_country_end_to_end(api, no_retry_delay):
+    def respond(request):
+        if request.url.host == "translate.googleapis.com":
+            return _google_response(
+                "Una falsa acusación amenaza el trabajo de una subgerente mientras enfrenta rivalidades."
+            )
+        return httpx.Response(200, json={
+            "overview": EN_OVERVIEW,
+            "original_language": "ko",
+            "origin_country": ["KR"],
+            "production_countries": [{"iso_3166_1": "KR", "name": "South Korea"}],
+        })
+
+    api(respond)
+    update, context = _conversation()
+    await providers.publish_tmdb_item(
+        update, context, {"id": 14, "name": "De nueve a seis", "seasons": []}, False
+    )
+    caption = update.message.reply_text.call_args.kwargs["text"]
+    assert "Una falsa acusación amenaza" in caption
+    assert "A false accusation" not in caption
+    assert "País de producción:</b> 🇰🇷 Corea del Sur" in caption
+    assert "South Korea" not in caption
