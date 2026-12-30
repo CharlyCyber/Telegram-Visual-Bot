@@ -418,3 +418,18 @@ límites de las fuentes web, con un máximo de 15 segundos por búsqueda de Medi
 Las pruebas son simuladas: hay que verificar el acceso y la estructura real desde
 el servidor de despliegue. Respetar robots no sustituye comprobar las condiciones
 de uso y licencias de Mediaset.
+
+
+## Licencia y uso
+
+El software y la documentación originales de este repositorio están disponibles
+bajo [PolyForm Noncommercial License 1.0.0](LICENSE). Se permite su uso,
+estudio, modificación y redistribución para fines no comerciales. El uso
+comercial requiere una licencia escrita independiente de Charli Rodríguez.
+
+Las dependencias de Python, las APIs de TMDb/OMDb/TVmaze, Telegram y cualquier
+contenido externo conservan sus propios términos. Esta licencia no concede
+derechos sobre películas, series, carteles, imágenes ni otros datos de terceros.
+
+El código es source-available con restricciones no comerciales; no es Open
+Source en el sentido formal de OSI.
