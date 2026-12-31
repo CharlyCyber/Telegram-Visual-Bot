@@ -142,6 +142,7 @@ def test_missing_credentials_exit_with_error(monkeypatch):
 
 @pytest.mark.parametrize('polling_error', [False, True])
 def test_polling_retries_and_cleans_up(monkeypatch, polling_error):
+    monkeypatch.setattr(bot, 'WEBHOOK_MODE', False)
     monkeypatch.setattr(bot, 'BOT_TOKEN', 'test-token')
     monkeypatch.setattr(bot, 'TMDB_API_KEY', 'test-key')
     monkeypatch.setattr(bot, 'CHAT_ID', -1001234567890)

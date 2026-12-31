@@ -1,5 +1,7 @@
 # Despliegue en Render Free con healthcheck en /health.
-# Para evitar que Render Free se duerma tras 15 min sin tráfico, sigue DEPLOY_24_7_GRATIS.md (cron-job.org).
+# Modo webhook: Telegram envía los mensajes al servicio, sin pings periódicos.
+# Render Free duerme tras 15 min sin tráfico y se despierta con el siguiente mensaje.
+# No añadas cron ni auto-ping: consumirían las 750 h gratuitas del workspace.
 services:
   - type: web
     name: telegram-visual-bot
@@ -24,7 +26,11 @@ services:
         sync: false
       - key: ADMIN_CHAT_ID
         sync: false
+      # Opcional: Render define RENDER_EXTERNAL_URL automáticamente y el bot la usa como URL del webhook.
       - key: PUBLIC_URL
+        sync: false
+      # Opcional: secreto del webhook. Si no se define, se genera al arrancar.
+      - key: WEBHOOK_SECRET
         sync: false
       # Opcionales: garantizan traducciones al español desde el servidor.
       - key: DEEPL_API_KEY
