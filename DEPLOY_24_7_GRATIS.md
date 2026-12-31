@@ -1,72 +1,48 @@
-# 🟢 Guía Rápida: Cómo mantener el Bot Siempre Despierto 24/7 Gratis ($0/mes)
+# Despliegue gratuito en Render Free (modo webhook)
 
-Esta guía explica cómo desplegar **Telegram Visual Bot** para que **no se duerma**, siga escuchando el grupo en tiempo real y se reinicie automáticamente si hay fallos, sin gastar dinero ni necesitar tarjeta de crédito.
+Esta guía explica cómo desplegar **Telegram Visual Bot** en **Render Free** sin pings externos.
 
----
+## 🧠 Cómo funciona
 
-## 🧠 ¿Por qué se dormían los bots gratuitos (y cómo funciona aquí)?
+- El bot usa **webhook**: Telegram envía cada mensaje al servicio por HTTPS. No hay conexión permanente (long polling).
+- **Render Free duerme el servicio tras 15 min sin tráfico entrante**. Cuando llega un mensaje, Telegram lo despierta. El primer mensaje tras un periodo de inactividad tarda ~1 minuto. Telegram conserva los mensajes pendientes y los reintenta.
+- **No uses pings periódicos** (auto-ping, cron-job.org, GitHub Actions). Cada ping mantiene el servicio despierto y consume las **750 horas gratuitas al mes** del workspace. Un servicio encendido todo el mes ya gasta casi todas esas horas (744 h en un mes de 31 días).
+- Si tienes **otros servicios gratuitos en el mismo workspace**, también consumen esas 750 h. Suspende los que no uses.
 
-1. **GitHub Actions `cron` sufre retrasos**: un cron de `*/14` en GitHub Actions puede retrasarse varias horas cuando hay carga en GitHub, por lo que **no basta por sí solo** para evitar la suspensión a los 15 minutos de Render Free.
-2. **El servidor HTTP arranca primero**: `bot.py` abre el puerto web (`/` y `/health`) antes de iniciar el *long polling* con Telegram, usando Supervisor (`start.sh`) para reiniciar automáticamente el proceso ante cualquier caída.
-3. **Tráfico externo puntual**:
-   - **Opción recomendada**: **Hugging Face Spaces (Docker · 2 vCPU · 16 GB RAM gratis)**, que no se suspende cada 15 minutos (solo tras 48 h sin tráfico).
-   - **Alternativa**: **Render Free** (`render.yaml` con `plan: free`) + **cron-job.org** haciendo `GET /health` cada 10 minutos.
-   - **Respaldo adicional**: este repo incluye `self_ping` interno cada 5 min y `.github/workflows/keep_alive.yml` cada 14 min si configuras el secreto `BOT_URL`.
+> ⚠️ **No ejecutes dos instancias a la vez con el mismo `BOT_TOKEN`.** Telegram solo admite un consumidor. En modo webhook, la última instancia que registre el webhook recibe los mensajes.
 
-> ⚠️ **Importante (diferencia frente a bots de scraping por cron)**:
-> Este bot responde **en tiempo real** a mensajes de Telegram mediante *long polling*. **No ejecutes dos instancias a la vez con el mismo `BOT_TOKEN`** (ni en otro servidor ni en GitHub Actions), porque Telegram cerraría una con error `Conflict: terminated by other getUpdates request`.
+## 1. Crear el servicio
 
----
+1. En Render → **New + → Blueprint**, o conecta el repositorio como **Web Service** (Python).
+2. Plan: **Free**. Instancias: **1**.
+3. Build command: `pip install -r requirements.txt`
+4. Start command: `./start.sh`
+5. Health check path: `/health`
 
-## 🏆 Opción Recomendada #1: Hugging Face Spaces (Gratis · Sin tarjeta)
+El `render.yaml` ya define esta configuración.
 
-1. Crea una cuenta gratuita en [huggingface.co](https://huggingface.co) y pulsa **New Space**:
-   - **Space name**: `telegram-visual-bot` (o el que prefieras)
-   - **SDK**: **Docker** → plantilla **Blank**
-   - **Hardware**: **CPU basic · 2 vCPU · 16 GB · FREE**
-   - **Visibility**: **Public** (los Spaces privados bloquean el ping externo sin token)
-2. En **Settings → Variables and secrets** del Space añade como **Secrets**:
-   - `BOT_TOKEN` = *(tu token de BotFather)*
-   - `TMDB_API_KEY` = *(tu clave de TMDb)*
-   - `OMDB_API_KEY` = *(tu clave de OMDb, opcional)*
-   - `GROUP_CHAT_ID` = *(ID numérico del grupo, ej. `-100...`)*
-   - `ADMIN_CHAT_ID` = *(opcional, para avisos de errores repetidos)*
-3. Sincroniza este repositorio con tu Space (asegurándote de incluir el encabezado YAML de Space en el `README.md` del Space si subes directo):
-   ```yaml
-   ---
-   title: Telegram Visual Bot
-   emoji: 🎬
-   colorFrom: green
-   colorTo: lime
-   sdk: docker
-   app_port: 7860
-   ---
-   ```
-   El `Dockerfile` de este repositorio ya usa `uid=1000`, expone `7860` y `visualbot/health.py` detecta `SPACE_ID` automáticamente.
-4. Tu URL pública será `https://<tu-usuario>-telegram-visual-bot.hf.space` (`/` y `/health`).
+## 2. Variables de entorno
 
----
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `BOT_TOKEN` | Sí | Token de BotFather |
+| `TMDB_API_KEY` | Sí | Clave de TMDb |
+| `GROUP_CHAT_ID` | Sí | ID numérico del grupo (`-100...`) |
+| `OMDB_API_KEY` | No | Clave de OMDb |
+| `ADMIN_CHAT_ID` | No | Chat para avisos de errores repetidos |
+| `WEBHOOK_SECRET` | No | Secreto del webhook. Si no se define, se genera al arrancar |
+| `SELF_PING_INTERVAL` | No | Déjalo sin definir (0). Un valor > 0 mantiene el servicio despierto |
 
-## ⚡ Paso Clave para 100% Uptime: `cron-job.org` (HF Spaces y Render Free)
+`PUBLIC_URL` no hace falta: Render define `RENDER_EXTERNAL_URL` y el bot la usa como URL del webhook.
 
-**[cron-job.org](https://cron-job.org)** envía peticiones HTTP puntuales gratis:
+## 3. Comprobar
 
-1. Crea una cuenta gratuita en [console.cron-job.org](https://console.cron-job.org).
-2. Pulsa **Create Cronjob**:
-   - **Title**: `Keep Telegram Visual Bot Awake`
-   - **URL**: `https://<tu-dominio-en-hf-o-render>/health`
-   - **Execution schedule**: **Every 10 minutes** (`*/10 * * * *`)
-   - Activa **Notify me when cronjob fails** para recibir aviso por email si algún día cae.
-3. *(Opcional)* Guarda también la URL base en tu repositorio de GitHub (`Settings → Secrets and variables → Actions → New repository secret`):
-   - **Name**: `BOT_URL`
-   - **Value**: `https://<tu-dominio-en-hf-o-render>`
-   Así `.github/workflows/keep_alive.yml` también hará ping cada ~14 minutos.
+1. Revisa los logs: debe aparecer `Webhook activo en https://<tu-servicio>.onrender.com/telegram-webhook`.
+2. Abre `https://<tu-servicio>.onrender.com/health`. Debe responder `OK` (200).
+3. Escribe al bot en el grupo. Si el servicio estaba dormido, el primer mensaje puede tardar ~1 minuto.
 
----
+## Notas
 
-## 🔄 Opción #2: Render Free (`render.yaml`)
-
-1. En Render → **New + → Blueprint** (o conecta este repositorio).
-2. `render.yaml` ya está configurado con `plan: free`, `numInstances: 1`, `startCommand: ./start.sh` y `healthCheckPath: /health`.
-3. Rellena tus variables (`BOT_TOKEN`, `TMDB_API_KEY`, `OMDB_API_KEY`, `GROUP_CHAT_ID`, `ADMIN_CHAT_ID`).
-4. Configura **cron-job.org** cada 10 minutos apuntando a `https://<tu-servicio>.onrender.com/health` para que Render Free no llegue al límite de 15 minutos sin tráfico.
+- **Límite de horas**: si ves *"Free usage limit reached"*, el servicio queda suspendido hasta el siguiente periodo de facturación. Revisa en Render que no haya otros servicios gratuitos consumiendo horas.
+- **Hugging Face Spaces**: ya no permite crear Spaces Docker gratis en cuentas personales. Esta guía no lo recomienda.
+- **Local o VPS**: sin `PUBLIC_URL` el bot usa long polling (`./start.sh`). En un VPS siempre encendido puedes dejarlo así; no hay límite de horas.

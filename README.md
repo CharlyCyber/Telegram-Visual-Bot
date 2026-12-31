@@ -45,11 +45,13 @@ OMDB_API_KEY=tu_omdb_api_key_aqui
 GROUP_CHAT_ID=-1001234567890
 ```
 
-### Disponibilidad 24/7: Hugging Face Spaces, Render Free o VPS
+### Disponibilidad 24/7: Render Free (webhook) o VPS
 
-Consulta la guía paso a paso en **[DEPLOY_24_7_GRATIS.md](DEPLOY_24_7_GRATIS.md)** para mantener el bot despierto gratis 24/7 usando **Hugging Face Spaces (Docker)** o **Render Free** junto a **cron-job.org** (y el workflow `.github/workflows/keep_alive.yml`).
+Consulta **[DEPLOY_24_7_GRATIS.md](DEPLOY_24_7_GRATIS.md)** para desplegar en Render Free.
 
-> Nota: los planes gratuitos dependen de sus políticas externas y de recibir tráfico periódico en `/health` (ej. `cron-job.org` cada 10 minutos). Si buscas SLA sin depender de pings externos, usa un plan de pago o un VPS siempre encendido.
+Con `PUBLIC_URL` (Render la define sola) el bot funciona en **modo webhook**: Telegram envía los mensajes al servicio y no hay pings periódicos. Render Free puede dormir el servicio y despertarlo con cada mensaje, sin consumir sus 750 horas gratuitas al mes. Sin `PUBLIC_URL` (local) se usa long polling.
+
+> Nota: no añadas pings periódicos (auto-ping, cron-job.org, GitHub Actions) en Render Free: mantienen el servicio despierto y agotan las horas gratuitas.
 
 ### Deploy en Render (`render.yaml`)
 
@@ -60,7 +62,7 @@ El archivo `render.yaml` define un servicio web con **plan Free**, una sola inst
    `BOT_TOKEN` y `TMDB_API_KEY` son obligatorias para arrancar; configura también
    `OMDB_API_KEY` y el `GROUP_CHAT_ID` de tu grupo.
 3. Despliega y comprueba los logs y `https://<tu-servicio>.onrender.com/health`.
-4. Si usas el plan gratuito, configura un monitor en `cron-job.org` cada 10 minutos hacia `/health` (ver [DEPLOY_24_7_GRATIS.md](DEPLOY_24_7_GRATIS.md)).
+4. No configures pings periódicos en el plan gratuito (ver [DEPLOY_24_7_GRATIS.md](DEPLOY_24_7_GRATIS.md)).
 
 **Si el servicio ya existe**, añadir el Blueprint al repositorio no modifica por
 sí solo el servicio actual. Comprueba su configuración:

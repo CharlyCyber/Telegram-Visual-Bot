@@ -1,5 +1,6 @@
 """Configuración compartida; los secretos se leen únicamente del entorno."""
 import os
+import secrets
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,5 +40,13 @@ PUBLIC_URL = (
     os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or _default_public
 ).strip().rstrip("/")
 
-# Intervalo del auto-ping interno a /health en segundos (0 lo desactiva; por defecto 300 s = 5 min).
-SELF_PING_INTERVAL = _env_int("SELF_PING_INTERVAL", 300, minimum=0)
+# Modo webhook: si hay URL pública, Telegram empuja las actualizaciones al servicio
+# (sin long polling). Así el servicio puede dormirse sin consumir horas gratuitas.
+# Sin URL pública (ejecución local) el bot usa long polling.
+WEBHOOK_MODE = bool(PUBLIC_URL)
+# Secreto que Telegram envía en cada petición del webhook. Si no se define, se genera al arrancar.
+WEBHOOK_SECRET = (os.getenv("WEBHOOK_SECRET") or "").strip() or secrets.token_urlsafe(32)
+
+# Auto-ping interno a /health en segundos (0 lo desactiva; por defecto desactivado).
+# Un ping periódico a la propia URL impide que el servicio duerma y agota las horas gratuitas.
+SELF_PING_INTERVAL = _env_int("SELF_PING_INTERVAL", 0, minimum=0)

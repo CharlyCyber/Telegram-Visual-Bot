@@ -9,6 +9,7 @@ import threading
 import httpx
 
 from . import config
+from .webhook import MAX_BODY_BYTES, WEBHOOK_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,9 @@ def resolve_http_port() -> int:
 class HealthHandler(http.server.BaseHTTPRequestHandler):
     def _is_ready(self) -> bool:
         app = self.server.application
-        return bool(app.running and app.updater is not None and app.updater.running)
+        polling = app.updater is not None and app.updater.running
+        webhook = getattr(self.server, 'webhook_ready', False)
+        return bool(app.running and (polling or webhook))
 
     def _send(self, status: int, content_type: str, body: bytes, send_body: bool) -> None:
         self.send_response(status)
@@ -60,6 +63,25 @@ class HealthHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self._handle_request(send_body=True)
 
+    def do_POST(self):
+        path = self.path.split('?', 1)[0]
+        if path != WEBHOOK_PATH:
+            self._send(404, 'text/plain; charset=utf-8', b'', False)
+            return
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_BODY_BYTES:
+            self._send(413, 'text/plain; charset=utf-8', b'', False)
+            return
+        body = self.rfile.read(length) if length else b''
+        bridge = getattr(self.server, 'webhook', None)
+        if bridge is None:
+            self._send(503, 'text/plain; charset=utf-8', b'', False)
+            return
+        self._send(bridge.handle(self.headers, body), 'text/plain; charset=utf-8', b'', False)
+
     def do_HEAD(self):
         self._handle_request(send_body=False)
 
@@ -74,6 +96,8 @@ def _start_health_server(app):
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
     server.daemon_threads = True
     server.application = app
+    server.webhook = None
+    server.webhook_ready = False
     thread = threading.Thread(target=server.serve_forever, name="HealthServer", daemon=True)
     thread.start()
     logger.info("Health server escuchando en 0.0.0.0:%s", server.server_port)

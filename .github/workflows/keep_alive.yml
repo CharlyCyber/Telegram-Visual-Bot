@@ -1,8 +1,9 @@
 name: Keep Bot Alive
 
+# Sin cron: cada ping mantiene el servicio despierto y consume las horas gratuitas
+# de Render (750 h/mes). Con el modo webhook el bot duerme solo y Telegram lo despierta.
+# Se deja solo para comprobaciones manuales.
 on:
-  schedule:
-    - cron: '*/14 * * * *' # Cada 14 min (Render Free duerme a los 15 min de inactividad externa)
   workflow_dispatch:
 
 env:
